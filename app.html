@@ -6797,7 +6797,7 @@ function fiscalLoad(){
  if(source?.schemaVersion===2&&Array.isArray(source.years))fiscalBook=fyClone(source);
  else fiscalBook={schemaVersion:2,datasetId:'gin-pl-fiscal-20260915',modifiedAt:0,activeYear:2026,years:[{endYear:2026,locked:false,lastMonth:null,entities:fyClone(source?.entities||state.entities),cfData:fyClone(source?.cfData||state.cfData)}]};
  let restored=false;
- try{const saved=JSON.parse(localStorage.getItem(fiscalKey())||'null');if(saved?.schemaVersion===2&&saved.datasetId===fiscalBook.datasetId&&Array.isArray(saved.years)&&saved.years.some(y=>y.endYear===saved.activeYear)&&saved.modifiedAt>fiscalBook.modifiedAt){fiscalBook=saved;restored=true;}}catch(e){}
+ if(!window.__SAVED_STATE__){try{const saved=JSON.parse(localStorage.getItem(fiscalKey())||'null');if(saved?.schemaVersion===2&&saved.datasetId===fiscalBook.datasetId&&Array.isArray(saved.years)&&saved.years.some(y=>y.endYear===saved.activeYear)&&saved.modifiedAt>fiscalBook.modifiedAt){fiscalBook=saved;restored=true;}}catch(e){}}
  if(!fiscalBook.years.some(y=>y.endYear===fiscalBook.activeYear))fiscalBook.activeYear=fiscalBook.years[0].endYear;
  fiscalActivate(fiscalBook.activeYear,false);
  if(restored)notif('このファイルの新しい自動保存データを復元しました。');
