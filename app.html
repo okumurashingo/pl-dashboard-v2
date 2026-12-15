@@ -1555,7 +1555,7 @@ function _calcEntityCore(e, month) {
   const profit = netRevenue - cogs - laborTotal - opex + (+d.otherIncome||0);
   const nr = netRevenue||1;
   const customerCount = +d.customerCount||0;
-  const customerUnit = customerCount > 0 ? Math.round((+d.revenue||0) / customerCount) : 0;
+  const customerUnit = customerCount > 0 ? Math.round(netRevenue / customerCount) : 0;
   return { ...d, netRevenue, purchase, suppliesPurchase, cogs, laborTotal, opex, grossProfit, profit,
     customerCount, customerUnit, utilitiesTotal, autoSystem, autoPayroll,
     grossRate: grossProfit/nr*100,
@@ -1568,7 +1568,7 @@ function calcOverview(month) {
   ents.forEach(e => { const c=calcEntity(e,month); if(!c)return; Object.keys(t).forEach(k=>t[k]+=(c[k]||0)); });
   const nr = t.netRevenue||1;
   t.grossRate = t.grossProfit/nr*100; t.profitRate = t.profit/nr*100; t.laborRate = t.laborTotal/nr*100;
-  t.customerUnit = t.customerCount > 0 ? Math.round(t.revenue / t.customerCount) : 0;
+  t.customerUnit = t.customerCount > 0 ? Math.round(t.netRevenue / t.customerCount) : 0;
   return t;
 }
 function calcYearTotal(e, key) {
@@ -2878,7 +2878,7 @@ function renderEdit(entity) {
       <div class="card-title" style="margin-bottom:12px;color:#be185d">🙋 客数・客単価</div>
       <div class="form-grid">
         <div class="fg"><label class="fl">客数</label><input class="fi" id="e_customerCount" type="text" value="${tc(d.customerCount)}"></div>
-        <div class="fg"><label class="fl">客単価 ※自動（売上÷客数）</label><input class="fi calc" id="c_customerUnit" readonly value="${c.customerCount>0?c.customerUnit.toLocaleString()+' 円':'客数を入力'}"></div>
+        <div class="fg"><label class="fl">客単価 ※自動（税抜売上÷客数）</label><input class="fi calc" id="c_customerUnit" readonly value="${c.customerCount>0?c.customerUnit.toLocaleString()+' 円':'客数を入力'}"></div>
       </div>
     </div>
 
@@ -6656,7 +6656,7 @@ function cpMetrics(entities, month){
  const budget=budgets.reduce((a,x)=>a+x.budget,0);
  const budgetActual=sum(budgets,'revenue');
  return {...totals,count:records.length,stores:stores.length,guests:customers.length?guests:null,
-  unit:cpDiv(sum(customers,'revenue'),guests),hours:hoursTotal,hourly:cpDiv(sum(hours,'netRevenue'),hoursTotal),
+  unit:cpDiv(sum(customers,'netRevenue'),guests),hours:hoursTotal,hourly:cpDiv(sum(hours,'netRevenue'),hoursTotal),
   hourlyGross:cpDiv(sum(hours,'grossProfit'),hoursTotal),hourlyLabor:cpDiv(sum(hours,'laborTotal'),hoursTotal),
   hourCoverage:hours.length,customerCoverage:customers.length,
   fl:totals.netRevenue>0?(totals.cogs+totals.laborTotal)/totals.netRevenue*100:null,
@@ -6743,7 +6743,7 @@ function renderCockpit(){
  const metrics=cpCard('純売上高',m.count?m.netRevenue:null,'円',isOverview?'選択範囲の合計・税抜':'税抜売上高',cpChange(m.count?m.netRevenue:null,prev('netRevenue')))
  +cpCard('利益額',m.count?m.profit:null,'円',isOverview?'既存PLと同じ計算・部門合計':'売上−原価−人件費−経費',cpChange(m.count?m.profit:null,prev('profit')))
  +cpCard('客数',m.guests,'人',isOverview?`客数入力済み ${m.customerCoverage} 店舗`:'この月の来客数',cpChange(m.guests,prev('guests')))
- +cpCard('客単価',m.unit,'円',isOverview?'客数入力店舗の税込売上 ÷ 客数':'税込売上 ÷ 客数',cpChange(m.unit,prev('unit')))
+ +cpCard('客単価',m.unit,'円',isOverview?'客数入力店舗の税抜売上 ÷ 客数':'税抜売上 ÷ 客数',cpChange(m.unit,prev('unit')))
  +cpCard('人時売上',m.hourly,'円/時',isOverview?`労働時間入力済み ${m.hourCoverage} 店舗・税抜`:'純売上高 ÷ 労働時間',cpChange(m.hourly,prev('hourly')))
  +cpCard('FL比率',m.fl,'%','(原価＋人件費) ÷ 純売上高',cpChange(m.fl,prev('fl'),true));
  const heroNote=isOverview?(m.count?`${m.count}店舗・部門の実績を集計。売上と生産性を、同じ月で確認できます。`:'この月の実績はまだ入力されていません。月の切替、またはPL画面から入力してください。'):(m.count?'この店舗の売上と生産性を確認できます。':'この月の実績はまだ入力されていません。PL画面から入力してください。');
@@ -6754,7 +6754,7 @@ function renderCockpit(){
  else if(cockpitMode==='productivity')body=`<div class="cp-section-title"><div class="cp-eyebrow">PRODUCTIVITY & PERFORMANCE</div><h2>売上を支える、現場の生産性。</h2><p>人時指標は労働時間のある店舗だけで分子・分母を揃えて算出します。本部は対象外です。</p></div><div class="cp-productivity-grid">${cpCard('人時売上',m.hourly,'円/時','純売上高 ÷ 総労働時間')}${cpCard('人時粗利益',m.hourlyGross,'円/時','粗利益 ÷ 総労働時間')}${cpCard('時間当たり人件費',m.hourlyLabor,'円/時','人件費合計 ÷ 総労働時間')}${cpCard('集計対象の労働時間',m.hourCoverage?m.hours:null,'時間',`${m.hourCoverage} / ${m.stores} 店舗に入力あり`)}</div>${cpTable(entities)}`;
  else if(isOverview)body=`${hero}<div class="cp-metrics">${metrics}</div><div class="cp-two">${cpTrend(entities)}${cpFocus(entities,m)}</div>${cpTable(entities)}`;
  else body=`${hero}<div class="cp-metrics">${metrics}</div><div class="cp-two">${cpTrend(entities)}${cpStoreFocus(entity,m)}</div>${cpStoreMonthly(entity)}`;
- document.getElementById('mainContent').innerHTML=`<div class="cp-shell">${cpNav()}${body}<details class="cp-definitions"><summary>KPIの集計ルール</summary><p>売上・利益・FL比率：選択した店舗または全部門のうち、当月に売上・客数・労働時間・仕入・経費などの非ゼロの実績が入力されている部門を集計。本部・内部売上を含む場合があり、連結消去後の数値ではありません。客数・客単価：店舗のみ。客数がある店舗の売上と客数で算出。人時指標：労働時間がある店舗のみ。売上予算：実績と正の予算がある店舗のみ。比較対象の店舗数が月ごとに異なる場合があります。前月が期首より前の場合は比較しません。</p></details></div>`;
+ document.getElementById('mainContent').innerHTML=`<div class="cp-shell">${cpNav()}${body}<details class="cp-definitions"><summary>KPIの集計ルール</summary><p>売上・利益・FL比率：選択した店舗または全部門のうち、当月に売上・客数・労働時間・仕入・経費などの非ゼロの実績が入力されている部門を集計。本部・内部売上を含む場合があり、連結消去後の数値ではありません。客数・客単価：店舗のみ。客数がある店舗の税抜売上と客数で算出。人時指標：労働時間がある店舗のみ。売上予算：実績と正の予算がある店舗のみ。比較対象の店舗数が月ごとに異なる場合があります。前月が期首より前の場合は比較しません。</p></details></div>`;
  document.getElementById('editToggleWrap').innerHTML='';
 }
 const cpOriginalRender=window.render;
