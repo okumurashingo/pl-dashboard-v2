@@ -2522,14 +2522,9 @@ function renderDetail(entity) {
 
   const hasBudget = bRev > 0 || bGPCalc > 0 || bCust > 0 || bLabor > 0 || bProfit > 0;
   const budgetSection = hasBudget
-    ? '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:8px" class="anim anim-d1">'
-      + gaugeCard('売上予算達成', c.netRevenue, bRev, '💰', 'var(--teal)', 'var(--teal-pale)', false)
+    ? '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:14px" class="anim anim-d1">'
       + gaugeCard('粗利予算達成', c.grossProfit, bGPCalc, '📊', 'var(--sky)', 'var(--sky-pale)', false)
       + gaugeCard('客数予算達成', c.customerCount, bCust, '👥', 'var(--purple)', '#f5f3ff', false)
-      + '</div>'
-      + '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:14px" class="anim anim-d1">'
-      + gaugeCard('人件費予算', c.laborTotal, bLabor, '👤', 'var(--orange)', 'var(--orange-pale)', true)
-      + gaugeCard('利益予算達成', c.profit, bProfit, '📈', c.profit>=0?'var(--green)':'var(--red)', 'var(--green-pale)', false)
       + '</div>'
     : '';
 
