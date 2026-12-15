@@ -1334,9 +1334,9 @@ if (sessionStorage.getItem('pl_auth') === '1') {
         <b style="color:#b45309">👷 労働時間＋ヘルプ取込</b><br>
         <span style="color:var(--muted)">
           ① <b>労働時間帳票</b>（必須）：各店舗のベース労働時間<br>
-          ② <b>HELP IN帳票</b>（任意）：他店からの応援時間を加算<br>
+          ② <b>HELP IN帳票</b>（任意）：他店からの応援時間を加算＋<b style="color:#6366f1">ヘルプ調整額を自動計算</b><br>
           ③ <b>HELP OUT帳票</b>（任意）：他店への応援時間を減算<br>
-          → <b>有効労働時間</b> = ベース − HELP OUT + HELP IN で生産性を計算
+          → <b>有効労働時間</b> = ベース − OUT + IN　/　<b style="color:#6366f1">調整額</b> = 役職別単価 × 時間 → PL「ヘルプ調整」に反映
         </span>
       </div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
@@ -1344,6 +1344,14 @@ if (sessionStorage.getItem('pl_auth') === '1') {
         <select id="laborMonth" style="padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px;font-family:'Noto Sans JP',sans-serif;flex:1">
           <option value="1月">1月</option><option value="2月">2月</option><option value="3月">3月</option><option value="4月">4月</option><option value="5月">5月</option><option value="6月">6月</option><option value="7月">7月</option><option value="8月">8月</option><option value="9月">9月</option><option value="10月">10月</option><option value="11月">11月</option><option value="12月">12月</option>
         </select>
+      </div>
+      <!-- ヘルプ単価設定 -->
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;flex-wrap:wrap;background:#f5f3ff;border:1px solid #e0e7ff;border-radius:8px;padding:8px 12px">
+        <span style="font-size:10px;font-weight:700;color:#6366f1;white-space:nowrap">💰 ヘルプ単価：</span>
+        <label style="font-size:10px;display:flex;align-items:center;gap:2px;color:var(--text2)">社員<input id="helpRate_staff" type="number" value="2000" style="width:50px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;font-size:11px;text-align:right" onchange="if(_helpInParsed)laborUpdatePreview()">円</label>
+        <label style="font-size:10px;display:flex;align-items:center;gap:2px;color:var(--text2)">MGR<input id="helpRate_mgr" type="number" value="3500" style="width:50px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;font-size:11px;text-align:right" onchange="if(_helpInParsed)laborUpdatePreview()">円</label>
+        <label style="font-size:10px;display:flex;align-items:center;gap:2px;color:var(--text2)">PA<input id="helpRate_pa" type="number" value="1300" style="width:50px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;font-size:11px;text-align:right" onchange="if(_helpInParsed)laborUpdatePreview()">円</label>
+        <label style="font-size:10px;display:flex;align-items:center;gap:2px;color:var(--text2)">準社員<input id="helpRate_semi" type="number" value="1500" style="width:50px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;font-size:11px;text-align:right" onchange="if(_helpInParsed)laborUpdatePreview()">円</label>
       </div>
       <!-- 3-file drop zones -->
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
@@ -5349,6 +5357,7 @@ function execHourlyImport() {
 let _laborParsed = null;
 let _helpInParsed = null;
 let _helpOutDerived = null; // HELP INの所属列から導出したHELP OUT
+let _helpInWorkbook = null; // 単価変更時の再計算用にWBをキャッシュ
 
 // ── 共通: XLSから店舗別時間をパース ──
 function parseXlsHours(wb, filterSubtotals) {
@@ -5388,20 +5397,36 @@ function parseXlsHours(wb, filterSubtotals) {
   return results;
 }
 
-// ── HELP INから所属列を使ってHELP OUTを導出 ──
-function parseHelpInWithSource(wb) {
-  var helpIn = {};   // dest store -> total hours
-  var helpOut = {};  // source store -> total hours sent
+// ── 役職→時給マッピング ──
+function getHelpUnitPrice(role, prices) {
+  var r = String(role || '').replace(/[\s　]/g, '');
+  if (/マネ[ーｰ]ジャ|ﾏﾈｰｼﾞｬ|MGR/i.test(r)) return prices.mgr;
+  if (r === '社員' || r === '正社員') return prices.staff;
+  if (/準社員/.test(r)) return prices.semi;
+  if (/PA|ＰＡ|アルバイト|ﾊﾟｰﾄ|パート/i.test(r)) return prices.pa;
+  return prices.pa; // デフォルトPA単価
+}
+function readHelpUnitPrices() {
+  var v = function(id, def) { var el = document.getElementById(id); return el ? (parseInt(el.value) || def) : def; };
+  return { staff: v('helpRate_staff', 2000), mgr: v('helpRate_mgr', 3500), pa: v('helpRate_pa', 1300), semi: v('helpRate_semi', 1500) };
+}
+
+// ── HELP INから所属列を使ってHELP OUTを導出（時間＋金額） ──
+function parseHelpInWithSource(wb, unitPrices) {
+  var helpIn = {};   // dest store -> { hours, amount }
+  var helpOut = {};  // source store -> { hours, amount }
+  unitPrices = unitPrices || readHelpUnitPrices();
   wb.SheetNames.forEach(function(sheetName) {
     var ws = wb.Sheets[sheetName];
     var rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
     if (rows.length < 4) return;
     var headerRow = rows[2] || [];
-    var timeColIdx = -1; var sourceColIdx = -1;
+    var timeColIdx = -1; var sourceColIdx = -1; var roleColIdx = -1;
     for (var ci = 0; ci < headerRow.length; ci++) {
       var v = String(headerRow[ci]).trim();
       if (v === '時間') timeColIdx = ci;
       if (v === '所属') sourceColIdx = ci;
+      if (v === '区分') roleColIdx = ci;
     }
     if (timeColIdx < 0) return;
 
@@ -5414,16 +5439,28 @@ function parseHelpInWithSource(wb) {
       var pts = tv.split(':');
       var h = parseInt(pts[0]) + parseInt(pts[1]) / 60;
 
-      helpIn[sheetName] = (helpIn[sheetName] || 0) + h;
+      // 区分から単価を取得して金額計算
+      var role = roleColIdx >= 0 ? String(rows[ri][roleColIdx] || '').trim() : '';
+      var rate = getHelpUnitPrice(role, unitPrices);
+      var amt = Math.round(h * rate);
+
+      if (!helpIn[sheetName]) helpIn[sheetName] = { hours: 0, amount: 0 };
+      helpIn[sheetName].hours += h;
+      helpIn[sheetName].amount += amt;
+
       if (sourceColIdx >= 0) {
         var src = String(rows[ri][sourceColIdx] || '').trim();
-        if (src) helpOut[src] = (helpOut[src] || 0) + h;
+        if (src) {
+          if (!helpOut[src]) helpOut[src] = { hours: 0, amount: 0 };
+          helpOut[src].hours += h;
+          helpOut[src].amount += amt;
+        }
       }
     }
   });
-  // Round
-  Object.keys(helpIn).forEach(function(k) { helpIn[k] = Math.round(helpIn[k] * 10) / 10; });
-  Object.keys(helpOut).forEach(function(k) { helpOut[k] = Math.round(helpOut[k] * 10) / 10; });
+  // Round hours
+  Object.keys(helpIn).forEach(function(k) { helpIn[k].hours = Math.round(helpIn[k].hours * 10) / 10; });
+  Object.keys(helpOut).forEach(function(k) { helpOut[k].hours = Math.round(helpOut[k].hours * 10) / 10; });
   return { helpIn: helpIn, helpOut: helpOut };
 }
 
@@ -5485,20 +5522,24 @@ function handleHelpInFile(file) {
     reader.onload = function(e) {
       try {
         var wb = XLSX.read(new Uint8Array(e.target.result), {type:'array'});
-        var result = parseHelpInWithSource(wb);
+        _helpInWorkbook = wb; // 単価変更時の再計算用にキャッシュ
+        var prices = readHelpUnitPrices();
+        var result = parseHelpInWithSource(wb, prices);
         _helpInParsed = result.helpIn;
         _helpOutDerived = result.helpOut;
-        var totalIn = Object.values(result.helpIn).reduce(function(s,v){return s+v;}, 0);
+        var totalInH = Object.values(result.helpIn).reduce(function(s,v){return s+v.hours;}, 0);
+        var totalInAmt = Object.values(result.helpIn).reduce(function(s,v){return s+v.amount;}, 0);
         var dz = document.getElementById('helpInDropZone');
         if (dz) {
-          dz.innerHTML = '<div style="font-size:18px">✅</div><div style="font-size:10px;font-weight:700;color:#10b981">+' + Math.round(totalIn) + 'h</div>';
+          dz.innerHTML = '<div style="font-size:18px">✅</div><div style="font-size:10px;font-weight:700;color:#10b981">+' + Math.round(totalInH) + 'h</div><div style="font-size:8px;color:#059669">¥' + totalInAmt.toLocaleString() + '</div>';
           dz.style.borderColor = '#10b981'; dz.style.background = '#ecfdf5';
         }
         // Also update HELP OUT drop zone to show derived data
-        var totalOut = Object.values(result.helpOut).reduce(function(s,v){return s+v;}, 0);
+        var totalOutH = Object.values(result.helpOut).reduce(function(s,v){return s+v.hours;}, 0);
+        var totalOutAmt = Object.values(result.helpOut).reduce(function(s,v){return s+v.amount;}, 0);
         var dzOut = document.getElementById('helpOutDropZone');
-        if (dzOut && totalOut > 0) {
-          dzOut.innerHTML = '<div style="font-size:18px">✅</div><div style="font-size:10px;font-weight:700;color:#f97316">-' + Math.round(totalOut) + 'h</div><div style="font-size:8px;color:var(--muted)">所属列から自動導出</div>';
+        if (dzOut && totalOutH > 0) {
+          dzOut.innerHTML = '<div style="font-size:18px">✅</div><div style="font-size:10px;font-weight:700;color:#f97316">-' + Math.round(totalOutH) + 'h</div><div style="font-size:8px;color:#ea580c">-¥' + totalOutAmt.toLocaleString() + '</div><div style="font-size:8px;color:var(--muted)">所属列から自動導出</div>';
           dzOut.style.borderColor = '#f97316'; dzOut.style.background = '#fff7ed';
         }
         errEl.textContent = '';
@@ -5557,13 +5598,22 @@ function laborUpdatePreview() {
     return;
   }
 
+  // 単価変更時: キャッシュ済みWBから再パースして金額を更新
+  if (_helpInWorkbook) {
+    var prices = readHelpUnitPrices();
+    var result = parseHelpInWithSource(_helpInWorkbook, prices);
+    _helpInParsed = result.helpIn;
+    _helpOutDerived = result.helpOut;
+  }
+
   var monthSel = document.getElementById('laborMonth');
   var month = monthSel ? monthSel.value : state.activeMonth;
   var hasHelp = _helpInParsed && _helpOutDerived;
 
   titleEl.textContent = '👷 ' + month + ' 労働時間（' + _laborParsed.data.length + '店舗）'
-    + (hasHelp ? ' ＋ HELP調整' : '');
+    + (hasHelp ? ' ＋ HELP調整（時間＋金額）' : '');
 
+  var colCount = 3;
   var html = '<table style="width:100%;border-collapse:collapse;font-size:11px">'
     + '<tr style="background:#fffbeb;font-weight:700">'
     + '<td style="padding:4px 6px">店舗</td>'
@@ -5571,31 +5621,38 @@ function laborUpdatePreview() {
   if (hasHelp) {
     html += '<td style="padding:4px 6px;text-align:right;color:#10b981">+IN</td>'
       + '<td style="padding:4px 6px;text-align:right;color:#f97316">-OUT</td>';
+    colCount = 6;
   }
-  html += '<td style="padding:4px 6px;text-align:right;font-weight:800">有効時間</td></tr>';
+  html += '<td style="padding:4px 6px;text-align:right;font-weight:800">有効時間</td>';
+  if (hasHelp) {
+    html += '<td style="padding:4px 6px;text-align:right;color:#6366f1;font-weight:800">調整額</td>';
+  }
+  html += '</tr>';
 
   _laborParsed.data.forEach(function(m) {
     var base = m.totalHours;
-    var hi = 0, ho = 0;
+    var hi = 0, ho = 0, hiAmt = 0, hoAmt = 0;
     if (hasHelp) {
       // Find matching HELP IN/OUT by sheet name
       Object.keys(_helpInParsed).forEach(function(k) {
         var e = matchStoreEntity(k, true);
-        if (e && e.id === m.entity.id) hi += _helpInParsed[k];
+        if (e && e.id === m.entity.id) { hi += _helpInParsed[k].hours; hiAmt += _helpInParsed[k].amount; }
       });
       Object.keys(_helpOutDerived).forEach(function(k) {
         var e = matchStoreEntity(k, true);
-        if (e && e.id === m.entity.id) ho += _helpOutDerived[k];
+        if (e && e.id === m.entity.id) { ho += _helpOutDerived[k].hours; hoAmt += _helpOutDerived[k].amount; }
       });
     }
     hi = Math.round(hi * 10) / 10;
     ho = Math.round(ho * 10) / 10;
     var eff = Math.round((base - ho + hi) * 10) / 10;
+    var netAdj = hiAmt - hoAmt; // 純調整値 = 受入 - 控除
 
-    // Store effective hours for import
+    // Store effective hours and adjustment for import
     m.effectiveHours = eff;
     m.helpIn = hi;
     m.helpOut = ho;
+    m.helpAdjAmount = netAdj;
 
     html += '<tr style="border-top:1px solid var(--border)">'
       + '<td style="padding:3px 6px;font-weight:600">' + m.entity.name + '</td>'
@@ -5605,11 +5662,17 @@ function laborUpdatePreview() {
         + '<td style="padding:3px 6px;text-align:right;color:#f97316">' + (ho > 0 ? '-' + ho.toFixed(1) : '—') + '</td>';
     }
     var effChanged = hasHelp && (hi > 0 || ho > 0);
-    html += '<td style="padding:3px 6px;text-align:right;font-weight:800' + (effChanged ? ';color:var(--teal-dark)' : '') + '">' + eff.toFixed(1) + 'h</td></tr>';
+    html += '<td style="padding:3px 6px;text-align:right;font-weight:800' + (effChanged ? ';color:var(--teal-dark)' : '') + '">' + eff.toFixed(1) + 'h</td>';
+    if (hasHelp) {
+      var adjColor = netAdj > 0 ? '#10b981' : (netAdj < 0 ? '#ef4444' : 'var(--muted)');
+      var adjText = netAdj !== 0 ? ((netAdj > 0 ? '+' : '') + '¥' + netAdj.toLocaleString()) : '—';
+      html += '<td style="padding:3px 6px;text-align:right;font-weight:700;color:' + adjColor + '">' + adjText + '</td>';
+    }
+    html += '</tr>';
   });
 
   if (_laborParsed.unmatched && _laborParsed.unmatched.length) {
-    html += '<tr style="border-top:1px solid var(--border);background:#fff5f5"><td colspan="' + (hasHelp ? 5 : 3) + '" style="padding:4px 6px;color:#dc2626;font-size:10px">⚠️ 未マッチ: ' + _laborParsed.unmatched.join(', ') + '</td></tr>';
+    html += '<tr style="border-top:1px solid var(--border);background:#fff5f5"><td colspan="' + colCount + '" style="padding:4px 6px;color:#dc2626;font-size:10px">⚠️ 未マッチ: ' + _laborParsed.unmatched.join(', ') + '</td></tr>';
   }
   html += '</table>';
 
@@ -5630,11 +5693,17 @@ function execLaborImport() {
   }
 
   var count = 0;
+  var adjCount = 0;
   _laborParsed.data.forEach(function(m) {
     var d = m.entity.data[month];
     if (!d) return;
     // Use effective hours (base - helpOut + helpIn) if HELP data was loaded
     d.laborHours = m.effectiveHours !== undefined ? m.effectiveHours : m.totalHours;
+    // ヘルプ調整額を保存（HELP IN金額でhelpAdjAmountが計算済みの場合）
+    if (m.helpAdjAmount !== undefined && m.helpAdjAmount !== 0) {
+      d.helpAdj = m.helpAdjAmount;
+      adjCount++;
+    }
     count++;
   });
 
@@ -5643,8 +5712,11 @@ function execLaborImport() {
   render();
   autoSave();
   var hasHelp = _helpInParsed && _helpOutDerived;
-  notif('✅ ' + month + ' に ' + count + '店舗の労働時間' + (hasHelp ? '（HELP調整済）' : '') + 'を取り込みました');
-  _laborParsed = null; _helpInParsed = null; _helpOutDerived = null;
+  var msg = '✅ ' + month + ' に ' + count + '店舗の労働時間';
+  if (hasHelp && adjCount > 0) msg += '＋ ' + adjCount + '店舗のヘルプ調整額';
+  msg += 'を取り込みました';
+  notif(msg);
+  _laborParsed = null; _helpInParsed = null; _helpOutDerived = null; _helpInWorkbook = null;
 }
 
 // ══════════════════════════════════════
